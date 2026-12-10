@@ -5,6 +5,9 @@ import { type RepoSlug, parseGitHubIssueOrPRLink } from '../../github/repositori
 
 const GITHUB_PR_PATH_MARKER = '/pull/'
 const TERMINAL_SGR_PATTERN = /\x1b\[[0-?]*[ -/]*m/g
+const TERMINAL_OSC8_PREFIX = '\x1b]8;'
+// Why: OSC 8 hyperlinks have no screen width; unwrap their target URI from adjacent text.
+const TERMINAL_OSC8_PATTERN = /\x1b\]8;[^;\x07\x1b\r\n]*;([^\x07\x1b\r\n]*)(?:\x07|\x1b\\)/g
 const TERMINAL_CURSOR_CONTROL_PATTERN = /[\x08\x0b\x0c]/g
 const TERMINAL_CONTROL_GUARD = '\ufffd'
 const HTTP_SCHEME_PREFIXES = ['https://', 'http://'] as const
@@ -62,6 +65,23 @@ function lastIndexOfHttpScheme(value: string, fromIndex?: number): number {
   return lastIndex
 }
 
+function findEnclosingOsc8Start(value: string, schemeIndex: number): number {
+  if (schemeIndex === 0 || value.charAt(schemeIndex - 1) !== ';') {
+    return -1
+  }
+  const oscStart = value.lastIndexOf(TERMINAL_OSC8_PREFIX, schemeIndex - 1)
+  if (oscStart === -1) {
+    return -1
+  }
+  for (let index = oscStart + TERMINAL_OSC8_PREFIX.length; index < schemeIndex - 1; index += 1) {
+    const char = value.charAt(index)
+    if (char === ';' || char === '\x07' || char === '\x1b' || char === '\r' || char === '\n') {
+      return -1
+    }
+  }
+  return oscStart
+}
+
 function getPotentialGitHubPRCarry(value: string): string {
   // Only the capped suffix can survive; avoid a full-chunk scan on every PTY write.
   const windowStart = value.length > MAX_CARRY_LENGTH ? value.length - MAX_CARRY_LENGTH : 0
@@ -69,17 +89,24 @@ function getPotentialGitHubPRCarry(value: string): string {
   const schemeIndexInWindow = lastIndexOfHttpScheme(tailWindow)
   if (schemeIndexInWindow !== -1) {
     const schemeIndex = windowStart + schemeIndexInWindow
-    return hasTerminalUrlWhitespace(value, schemeIndex, value.length)
-      ? ''
-      : value.slice(schemeIndex)
+    if (hasTerminalUrlWhitespace(value, schemeIndex, value.length)) {
+      return ''
+    }
+    const oscStart = findEnclosingOsc8Start(tailWindow, schemeIndexInWindow)
+    return value.slice(oscStart === -1 ? schemeIndex : windowStart + oscStart)
   }
 
   const fragment = endsWithHttpSchemePrefixFragment(tailWindow)
-  if (fragment === '' || windowStart === 0) {
-    return fragment
+  if (fragment === '') {
+    return ''
+  }
+  const oscStart = findEnclosingOsc8Start(tailWindow, tailWindow.length - fragment.length)
+  const carryFragment = oscStart === -1 ? fragment : tailWindow.slice(oscStart)
+  if (windowStart === 0) {
+    return carryFragment
   }
   // An earlier scheme already exceeded the cap; do not resurrect that abandoned URL from a suffix fragment.
-  return lastIndexOfHttpScheme(value, windowStart - 1) === -1 ? fragment : ''
+  return lastIndexOfHttpScheme(value, windowStart - 1) === -1 ? carryFragment : ''
 }
 
 function hasTerminalUrlWhitespace(value: string, start: number, end: number): boolean {
@@ -156,9 +183,10 @@ export function createTerminalGitHubPRLinkDetector(): (data: string) => Terminal
       carry = getPotentialGitHubPRCarry(rawCombined)
       return []
     }
-    // Why: SGR styling has no screen width, so removing it is safe. Cursor
-    // controls get a guard; other escape sequences remain URL-invalid.
+    // Why: SGR styling and OSC 8 hyperlinks have no screen width, so normalizing them is safe.
+    // Cursor controls get a guard; other escape sequences remain URL-invalid.
     const combined = rawCombined
+      .replace(TERMINAL_OSC8_PATTERN, (_, uri: string) => (uri ? ` ${uri} ` : ' '))
       .replace(TERMINAL_SGR_PATTERN, '')
       .replace(TERMINAL_CURSOR_CONTROL_PATTERN, TERMINAL_CONTROL_GUARD)
 
