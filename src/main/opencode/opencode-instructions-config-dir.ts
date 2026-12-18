@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { hasReachedAppVersion } from '../../shared/app-lifecycle/identity/app-version'
 import { resolveOpenCodeConfigDirectory } from '../../shared/agent-launch/plugins/opencode/opencode-config-directory'
 import { copyPath } from '../../shared/copy-path'
+import { readEnvironmentVariable } from '../../shared/shell/launch/environment-overlay'
 
 const GLOBAL_INSTRUCTIONS_FILE = 'AGENTS.md'
 
@@ -22,8 +23,14 @@ export function openCodeTakesConfigDirInstructions(version: string | null): bool
 }
 
 /** The config folder the child would read without Orca: its own OPENCODE_CONFIG_DIR, else the XDG one. */
-export function openCodeSourceConfigDirectory(env: Readonly<Record<string, string>>): string {
-  return env.OPENCODE_CONFIG_DIR?.trim() || resolveOpenCodeConfigDirectory(env)
+export function openCodeSourceConfigDirectory(
+  env: Readonly<Record<string, string>>,
+  platform: NodeJS.Platform = process.platform
+): string {
+  return (
+    readEnvironmentVariable(env, 'OPENCODE_CONFIG_DIR', platform)?.trim() ||
+    resolveOpenCodeConfigDirectory(env, undefined, undefined, platform)
+  )
 }
 
 /** Links a user's entry, never copying through a link of theirs: as `mirrorEntry`, without blocking. */

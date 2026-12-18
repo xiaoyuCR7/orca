@@ -6,7 +6,8 @@ import { resolveXdgAppConfigDirectory } from '../../environment/xdg-app-config-d
 export function resolveOpenCodeConfigDirectory(
   environment: NodeJS.ProcessEnv | Record<string, string> = process.env,
   homeDirectory = homedir(),
-  app = 'opencode'
+  app = 'opencode',
+  platform: NodeJS.Platform = process.platform
 ): string {
-  return resolveXdgAppConfigDirectory(environment, homeDirectory, app)
+  return resolveXdgAppConfigDirectory(environment, homeDirectory, app, platform)
 }

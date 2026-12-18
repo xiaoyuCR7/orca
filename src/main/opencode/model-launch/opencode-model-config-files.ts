@@ -1,11 +1,13 @@
 import { join, resolve } from 'node:path'
 import { resolveOpenCodeConfigDirectory } from '../../../shared/agent-launch/plugins/opencode/opencode-config-directory'
+import { readEnvironmentVariable } from '../../../shared/shell/launch/environment-overlay'
 import { ancestry } from '../../native-chat/agent-model-catalog/agent-project-model-override'
 
 type ModelConfigFilesInput = {
   env: Readonly<Record<string, string>>
   homePath: string
   directory: string
+  platform?: NodeJS.Platform
 }
 
 /** Where OpenCode 1.x, or a fork under its own `app` name and `<APP>_*` variables, keeps user config. */
@@ -23,13 +25,13 @@ const OPENCODE_LAYOUT: OpenCodeConfigLayout = {
 
 /** The user-level config files the layout's agent merges, in any folder. */
 export function openCodeUserConfigFiles(
-  { env, homePath, directory }: ModelConfigFilesInput,
+  { env, homePath, directory, platform }: ModelConfigFilesInput,
   { app, names, homeFolders }: OpenCodeConfigLayout
 ): string[] {
   const prefix = app.toUpperCase()
-  const configDirectory = env[`${prefix}_CONFIG_DIR`]?.trim()
-  const explicit = env[`${prefix}_CONFIG`]?.trim()
-  const globalDirectory = resolveOpenCodeConfigDirectory(env, homePath, app)
+  const configDirectory = readEnvironmentVariable(env, `${prefix}_CONFIG_DIR`, platform)?.trim()
+  const explicit = readEnvironmentVariable(env, `${prefix}_CONFIG`, platform)?.trim()
+  const globalDirectory = resolveOpenCodeConfigDirectory(env, homePath, app, platform)
   const files = [
     // 1.x also reads config.json here, and keeps reading it when <APP>_CONFIG_DIR is set.
     ...['config.json', ...names].map((name) => join(globalDirectory, name)),
@@ -45,10 +47,15 @@ export function openCodeUserConfigFiles(
 
 /** Config files OpenCode 1.x or 2.x merges in `directory`, ordered lowest to highest precedence. */
 export function openCodeModelConfigFiles(input: ModelConfigFilesInput): string[] {
-  const { env, homePath, directory } = input
-  const configDirectory = env.OPENCODE_CONFIG_DIR?.trim()
-  const explicit = env.OPENCODE_CONFIG?.trim()
-  const globalDirectory = resolveOpenCodeConfigDirectory(env, homePath, OPENCODE_LAYOUT.app)
+  const { env, homePath, directory, platform } = input
+  const configDirectory = readEnvironmentVariable(env, 'OPENCODE_CONFIG_DIR', platform)?.trim()
+  const explicit = readEnvironmentVariable(env, 'OPENCODE_CONFIG', platform)?.trim()
+  const globalDirectory = resolveOpenCodeConfigDirectory(
+    env,
+    homePath,
+    OPENCODE_LAYOUT.app,
+    platform
+  )
   // Root-to-leaf matches upstream merge precedence: direct project files first, then `.opencode` dirs.
   const ancestors = ancestry(directory).toReversed()
   const names = OPENCODE_LAYOUT.names
